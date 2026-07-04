@@ -12,7 +12,6 @@ export interface AppConfig {
   readonly search: {
     readonly trip: string;
     readonly gubun: string;
-    readonly departWithinDays: number;
     readonly adt: number;
   };
   readonly cronSchedule: string;
@@ -72,7 +71,6 @@ export function loadConfig(): AppConfig {
     search: {
       trip: optional('TTANG_TRIP', 'RT'),
       gubun: optional('TTANG_GUBUN', 'L'),
-      departWithinDays: int('TTANG_DEPART_WITHIN_DAYS', 3),
       adt: int('TTANG_ADT', 1),
     },
     cronSchedule: optional('CRON_SCHEDULE', '0 * * * *'),

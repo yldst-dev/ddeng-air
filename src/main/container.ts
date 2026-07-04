@@ -5,7 +5,7 @@ import { TtangFlightSource } from '../infrastructure/source/TtangFlightSource.js
 import { SqliteListingRepository } from '../infrastructure/persistence/SqliteListingRepository.js';
 import { TelegramNotifier } from '../infrastructure/telegram/TelegramNotifier.js';
 import { ConsoleLogger } from '../infrastructure/logging/ConsoleLogger.js';
-import { SystemClock, formatYmd, addDays } from '../infrastructure/time/SystemClock.js';
+import { SystemClock, formatYmd, limitDepartureWindow } from '../infrastructure/time/SystemClock.js';
 
 export interface Container {
   readonly config: AppConfig;
@@ -38,12 +38,12 @@ export function createContainer(): Container {
     useCase,
     repository,
     buildCriteria(): SearchCriteria {
-      const today = clock.today();
+      const { from, to } = limitDepartureWindow(clock.today());
       return {
         trip: config.search.trip,
         gubun: config.search.gubun,
-        depDateFrom: formatYmd(today),
-        depDateTo: formatYmd(addDays(today, config.search.departWithinDays)),
+        depDateFrom: formatYmd(from),
+        depDateTo: formatYmd(to),
         adt: config.search.adt,
       };
     },
