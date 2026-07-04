@@ -22,3 +22,23 @@ export function addDays(date: Date, days: number): Date {
   next.setDate(next.getDate() + days);
   return next;
 }
+
+export function limitDepartureWindow(today: Date): { from: Date; to: Date } {
+  const [start, end] = windowOffsets(today.getDay());
+  return { from: addDays(today, start), to: addDays(today, end) };
+}
+
+function windowOffsets(day: number): [number, number] {
+  switch (day) {
+    case 0:
+      return [2, 4];
+    case 4:
+      return [1, 4];
+    case 5:
+      return [4, 6];
+    case 6:
+      return [3, 5];
+    default:
+      return [1, 3];
+  }
+}
