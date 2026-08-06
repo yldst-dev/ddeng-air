@@ -1,10 +1,14 @@
 export interface SentMessage {
+  readonly fareKey: string;
   readonly chatId: string;
   readonly messageId: number;
+  readonly deleteAttempts: number;
 }
 
 export interface SentMessageStore {
   save(fareKey: string, chatId: string, messageId: number): void;
   findByFareKey(fareKey: string): SentMessage[];
-  deleteByFareKey(fareKey: string): void;
+  findAll(): SentMessage[];
+  remove(fareKey: string, chatId: string): void;
+  recordDeleteFailure(fareKey: string, chatId: string, detail: string): void;
 }

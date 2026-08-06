@@ -1,5 +1,6 @@
 import type { SearchCriteria } from '../domain/ports/FlightSource.js';
 import { SyncListingsUseCase } from '../application/SyncListingsUseCase.js';
+import { MessageJanitor } from '../application/MessageJanitor.js';
 import { loadConfig, type AppConfig } from '../infrastructure/config/AppConfig.js';
 import { TtangFlightSource } from '../infrastructure/source/TtangFlightSource.js';
 import { SqliteListingRepository } from '../infrastructure/persistence/SqliteListingRepository.js';
@@ -22,11 +23,19 @@ export function createContainer(): Container {
   const source = new TtangFlightSource();
   const repository = new SqliteListingRepository(config.databasePath);
   const notifier = new TelegramNotifier(config.telegram, repository, logger);
+  const janitor = new MessageJanitor(
+    repository,
+    notifier,
+    logger,
+    config.messageDeleteMaxAttempts,
+    config.telegram.dryRun,
+  );
 
   const useCase = new SyncListingsUseCase(
     source,
     repository,
     notifier,
+    janitor,
     clock,
     config.policy,
     logger,

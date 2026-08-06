@@ -8,6 +8,10 @@ export class SystemClock implements Clock {
   today(): Date {
     return new Date();
   }
+
+  todayYmd(): string {
+    return formatYmd(this.today());
+  }
 }
 
 export function formatYmd(date: Date): string {

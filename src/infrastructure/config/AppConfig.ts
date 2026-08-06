@@ -18,6 +18,7 @@ export interface AppConfig {
   readonly runOnStart: boolean;
   readonly timezone: string;
   readonly databasePath: string;
+  readonly messageDeleteMaxAttempts: number;
   readonly policy: NotifyPolicy;
 }
 
@@ -77,11 +78,11 @@ export function loadConfig(): AppConfig {
     runOnStart: bool('RUN_ON_START', false),
     timezone: optional('TZ', 'Asia/Seoul'),
     databasePath: optional('DATABASE_PATH', './data/listings.db'),
+    messageDeleteMaxAttempts: int('MESSAGE_DELETE_MAX_ATTEMPTS', 5),
     policy: {
       NEW: bool('NOTIFY_ON_NEW', true),
       PRICE_DOWN: bool('NOTIFY_ON_PRICE_DOWN', true),
       PRICE_UP: bool('NOTIFY_ON_PRICE_UP', true),
-      SOLD_OUT: bool('NOTIFY_ON_SOLD_OUT', true),
     },
   };
 }

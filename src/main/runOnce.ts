@@ -16,7 +16,9 @@ async function main(): Promise<void> {
   logger.info(
     `완료: 수집 ${summary.fetched}건 / 발송 ${summary.notified}건 ` +
       `(신규 ${summary.counts.NEW}, 하락 ${summary.counts.PRICE_DOWN}, ` +
-      `상승 ${summary.counts.PRICE_UP}, 마감 ${summary.counts.SOLD_OUT})`,
+      `상승 ${summary.counts.PRICE_UP}, 마감 ${summary.counts.SOLD_OUT}) ` +
+      `/ 메시지 정리 ${summary.cleanup.deleted}건 ` +
+      `(재시도 대기 ${summary.cleanup.retryScheduled}, 보류 ${summary.cleanup.abandoned})`,
   );
 }
 

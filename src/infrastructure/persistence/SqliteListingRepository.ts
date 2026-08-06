@@ -28,6 +28,13 @@ interface Row {
   payload: string;
 }
 
+interface SentRow {
+  fare_key: string;
+  chat_id: string;
+  message_id: number;
+  delete_attempts: number;
+}
+
 export class SqliteListingRepository implements ListingRepository, SentMessageStore {
   private readonly db: Database.Database;
 
@@ -73,10 +80,10 @@ export class SqliteListingRepository implements ListingRepository, SentMessageSt
       CREATE INDEX IF NOT EXISTS idx_history_key ON price_history(fare_key);
     `);
 
-    const cols = this.db
+    const legacyCols = this.db
       .prepare(`PRAGMA table_info(sent_messages)`)
       .all() as { name: string }[];
-    const hasAppendSchema = cols.some((c) => c.name === 'id');
+    const hasAppendSchema = legacyCols.some((c) => c.name === 'id');
     if (hasAppendSchema) {
       this.db.exec(`DROP TABLE sent_messages`);
     }
@@ -86,29 +93,71 @@ export class SqliteListingRepository implements ListingRepository, SentMessageSt
         fare_key TEXT NOT NULL,
         chat_id TEXT NOT NULL,
         message_id INTEGER NOT NULL,
+        delete_attempts INTEGER NOT NULL DEFAULT 0,
+        last_delete_error TEXT,
         PRIMARY KEY (fare_key, chat_id)
       );
     `);
+
+    const cols = new Set(
+      (this.db.prepare(`PRAGMA table_info(sent_messages)`).all() as { name: string }[]).map(
+        (c) => c.name,
+      ),
+    );
+    if (!cols.has('delete_attempts')) {
+      this.db.exec(
+        `ALTER TABLE sent_messages ADD COLUMN delete_attempts INTEGER NOT NULL DEFAULT 0`,
+      );
+    }
+    if (!cols.has('last_delete_error')) {
+      this.db.exec(`ALTER TABLE sent_messages ADD COLUMN last_delete_error TEXT`);
+    }
   }
 
   save(fareKey: string, chatId: string, messageId: number): void {
     this.db
       .prepare(
-        `INSERT INTO sent_messages (fare_key, chat_id, message_id) VALUES (?, ?, ?)
-         ON CONFLICT(fare_key, chat_id) DO UPDATE SET message_id = excluded.message_id`,
+        `INSERT INTO sent_messages (fare_key, chat_id, message_id, delete_attempts, last_delete_error)
+         VALUES (?, ?, ?, 0, NULL)
+         ON CONFLICT(fare_key, chat_id) DO UPDATE SET
+           message_id = excluded.message_id,
+           delete_attempts = 0,
+           last_delete_error = NULL`,
       )
       .run(fareKey, chatId, messageId);
   }
 
   findByFareKey(fareKey: string): SentMessage[] {
     const rows = this.db
-      .prepare(`SELECT chat_id, message_id FROM sent_messages WHERE fare_key = ?`)
-      .all(fareKey) as { chat_id: string; message_id: number }[];
-    return rows.map((r) => ({ chatId: r.chat_id, messageId: r.message_id }));
+      .prepare(
+        `SELECT fare_key, chat_id, message_id, delete_attempts
+         FROM sent_messages WHERE fare_key = ?`,
+      )
+      .all(fareKey) as SentRow[];
+    return rows.map(toSentMessage);
   }
 
-  deleteByFareKey(fareKey: string): void {
-    this.db.prepare(`DELETE FROM sent_messages WHERE fare_key = ?`).run(fareKey);
+  findAll(): SentMessage[] {
+    const rows = this.db
+      .prepare(`SELECT fare_key, chat_id, message_id, delete_attempts FROM sent_messages`)
+      .all() as SentRow[];
+    return rows.map(toSentMessage);
+  }
+
+  remove(fareKey: string, chatId: string): void {
+    this.db
+      .prepare(`DELETE FROM sent_messages WHERE fare_key = ? AND chat_id = ?`)
+      .run(fareKey, chatId);
+  }
+
+  recordDeleteFailure(fareKey: string, chatId: string, detail: string): void {
+    this.db
+      .prepare(
+        `UPDATE sent_messages
+         SET delete_attempts = delete_attempts + 1, last_delete_error = ?
+         WHERE fare_key = ? AND chat_id = ?`,
+      )
+      .run(detail.slice(0, 500), fareKey, chatId);
   }
 
   loadActive(): StoredListing[] {
@@ -196,6 +245,15 @@ function toParams(listing: Listing, now: string, bumpSent: boolean) {
     payload: listing.payload,
     now,
     bump_sent: bumpSent ? 1 : 0,
+  };
+}
+
+function toSentMessage(row: SentRow): SentMessage {
+  return {
+    fareKey: row.fare_key,
+    chatId: row.chat_id,
+    messageId: row.message_id,
+    deleteAttempts: row.delete_attempts,
   };
 }
 
