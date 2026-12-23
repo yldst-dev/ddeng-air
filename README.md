@@ -8,15 +8,20 @@
 src/
   domain/            엔티티 + 포트(인터페이스). 외부 의존 없음
     entities/        Listing, StoredListing, ListingChange
-    ports/           FlightSource, ListingRepository, Notifier
+    ports/           FlightSource, ListingRepository, Notifier,
+                     SentMessageStore, MessageDeleter
   application/       유스케이스 + 순수 비즈니스 로직
+    Clock            시각/날짜 추상화
     ListingDiffer    수집결과 vs DB 상태 비교(신규/하락/상승/마감)
+    MessageJanitor   목록 이탈/고아 메시지 삭제 정리
     SyncListingsUseCase
   infrastructure/    어댑터(외부 연동 구현체)
     source/          TtangFlightSource  (땡처리 listAct.do 호출)
     persistence/     SqliteListingRepository
     telegram/        TelegramNotifier, messageFormatter
-    config/          .env 로딩
+    logging/         ConsoleLogger
+    time/            SystemClock
+    config/          .env 로딩 및 검증
   main/              조립 루트 + 실행 진입점
     container        의존성 조립
     runOnce          1회 수집 (시스템 cron 용)
@@ -31,9 +36,10 @@ src/
    출발일 범위(`depdate0`~`depdate1`)는 웹의 "3일 이내 출발" 규칙과 동일하게 실행 요일에 따라
    정한다. (일 +2~+4, 월·화·수 +1~+3, 목 +1~+4, 금 +4~+6, 토 +3~+5)
 2. 노선·날짜·항공사 조합(`fareKey`)으로 SQLite 의 active 목록과 대조한다. 노선당 최저가 1건만 추적한다.
-3. 변동만 한 건당 한 개의 텔레그램 메시지로 발송한다.
-   - 신규 / 가격하락 / 가격상승 / 마감(취소선)
-   - 마감은 DB 상태를 `closed` 로 갱신한다.
+3. 변동 사항만 텔레그램에 반영한다.
+   - 신규: 새 메시지를 발송하고 `sent_messages` 에 추적 정보를 저장한다.
+   - 가격하락 / 가격상승: 기존 메시지를 수정하며, 삭제되어 수정할 수 없을 때만 새로 발송한다.
+   - 마감: DB 상태를 `closed` 로 갱신한 뒤 정리 단계(`MessageJanitor`)에서 기존 텔레그램 메시지를 삭제한다. 발송 후 48시간이 지나 Telegram 정책상 삭제가 거절된 메시지는 `[마감]` 취소선 문구로 수정하고 예약 버튼을 제거한다.
 4. `price_history` 테이블에 가격 이력이 자동 축적된다.
 
 ## 발송 대상 제한

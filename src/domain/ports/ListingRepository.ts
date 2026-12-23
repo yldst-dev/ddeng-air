@@ -10,5 +10,6 @@ export interface SyncPlan {
 
 export interface ListingRepository {
   loadActive(): StoredListing[];
+  findListing(fareKey: string): StoredListing | null;
   applySync(plan: SyncPlan, nowIso: string): void;
 }

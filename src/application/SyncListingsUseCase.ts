@@ -1,7 +1,6 @@
 import type { FlightSource, SearchCriteria } from '../domain/ports/FlightSource.js';
-import type { ListingRepository } from '../domain/ports/ListingRepository.js';
+import type { ListingRepository, SyncPlan } from '../domain/ports/ListingRepository.js';
 import type { Notifier } from '../domain/ports/Notifier.js';
-import type { Listing } from '../domain/entities/Listing.js';
 import type { StoredListing } from '../domain/entities/StoredListing.js';
 import type { ChangeKind } from '../domain/entities/ListingChange.js';
 import type { Clock } from './Clock.js';
@@ -44,7 +43,6 @@ export class SyncListingsUseCase {
     const { changes, plan } = diffListings(current, active, {
       from: compactYmd(criteria.depDateFrom),
       to: compactYmd(criteria.depDateTo),
-      today: compactYmd(this.clock.todayYmd()),
     });
 
     const counts: Record<ChangeKind, number> = {
@@ -53,6 +51,8 @@ export class SyncListingsUseCase {
       PRICE_UP: 0,
       SOLD_OUT: 0,
     };
+    const failedNew = new Set<string>();
+    const failedUpdate = new Set<string>();
     let notified = 0;
 
     for (const change of changes) {
@@ -63,16 +63,31 @@ export class SyncListingsUseCase {
         await this.notifier.notify(change);
         notified += 1;
       } catch (error) {
+        if (change.kind === 'NEW') {
+          failedNew.add(change.listing.fareKey);
+        } else {
+          failedUpdate.add(change.listing.fareKey);
+        }
         this.logger.error(`발송 실패 (${change.kind} ${change.listing.fareKey})`, error);
       }
     }
 
+    const effectivePlan: SyncPlan = {
+      insert: plan.insert.filter((listing) => !failedNew.has(listing.fareKey)),
+      updatePrice: plan.updatePrice.filter((listing) => !failedUpdate.has(listing.fareKey)),
+      touch: [
+        ...plan.touch,
+        ...plan.updatePrice.filter((listing) => failedUpdate.has(listing.fareKey)),
+      ],
+      close: plan.close,
+    };
+
     let activeFareKeys: ReadonlySet<string>;
     if (this.dryRun) {
       this.logger.info('DRY_RUN=true: DB 저장을 건너뜁니다.');
-      activeFareKeys = expectedActiveKeys(current, active, plan.close);
+      activeFareKeys = expectedActiveKeys(active, effectivePlan);
     } else {
-      this.repository.applySync(plan, this.clock.nowIso());
+      this.repository.applySync(effectivePlan, this.clock.nowIso());
       activeFareKeys = new Set(this.repository.loadActive().map((s) => s.fareKey));
     }
 
@@ -83,16 +98,15 @@ export class SyncListingsUseCase {
 }
 
 function expectedActiveKeys(
-  current: readonly Listing[],
   active: readonly StoredListing[],
-  close: readonly StoredListing[],
+  plan: SyncPlan,
 ): ReadonlySet<string> {
-  const closed = new Set(close.map((s) => s.fareKey));
+  const closed = new Set(plan.close.map((s) => s.fareKey));
   const keys = new Set<string>();
   for (const stored of active) {
     if (!closed.has(stored.fareKey)) keys.add(stored.fareKey);
   }
-  for (const listing of current) {
+  for (const listing of plan.insert) {
     keys.add(listing.fareKey);
   }
   return keys;

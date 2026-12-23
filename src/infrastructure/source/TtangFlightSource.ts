@@ -2,27 +2,28 @@ import type { FlightSource, SearchCriteria } from '../../domain/ports/FlightSour
 import { type Listing, buildFareKey } from '../../domain/entities/Listing.js';
 
 const ENDPOINT = 'https://mm.ttang.com/ttangair/search/discount/listAct.do';
+const REQUEST_TIMEOUT_MS = 30_000;
 const USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36';
 
 interface RawFare {
-  readonly tktCar: string;
-  readonly tktCarDesc: string;
-  readonly depCityCode: string;
-  readonly depCityDesc: string;
-  readonly arrCityCode: string;
-  readonly arrCityDesc: string;
-  readonly departureDate: string;
-  readonly arrivalDate: string;
-  readonly tripDay: string;
-  readonly minimumCnt: number;
-  readonly totalPrice: number;
+  readonly tktCar?: unknown;
+  readonly tktCarDesc?: unknown;
+  readonly depCityCode?: unknown;
+  readonly depCityDesc?: unknown;
+  readonly arrCityCode?: unknown;
+  readonly arrCityDesc?: unknown;
+  readonly departureDate?: unknown;
+  readonly arrivalDate?: unknown;
+  readonly tripDay?: unknown;
+  readonly minimumCnt?: unknown;
+  readonly totalPrice?: unknown;
 }
 
 interface RawEnvelope {
   readonly code: string;
-  readonly desc: string;
-  readonly response: readonly RawFare[];
+  readonly desc?: unknown;
+  readonly response: readonly unknown[];
 }
 
 export class TtangFlightSource implements FlightSource {
@@ -54,10 +55,13 @@ export class TtangFlightSource implements FlightSource {
       totalCnt: '0',
     });
 
-    const referer =
-      `https://mm.ttang.com/ttangair/search/discount/limit.do` +
-      `?trip=${criteria.trip}&gubun=${criteria.gubun}` +
-      `&depdate0=${criteria.depDateFrom}&depdate1=${criteria.depDateTo}`;
+    const refererParams = new URLSearchParams({
+      trip: criteria.trip,
+      gubun: criteria.gubun,
+      depdate0: criteria.depDateFrom,
+      depdate1: criteria.depDateTo,
+    });
+    const referer = `https://mm.ttang.com/ttangair/search/discount/limit.do?${refererParams.toString()}`;
 
     const res = await fetch(ENDPOINT, {
       method: 'POST',
@@ -68,6 +72,7 @@ export class TtangFlightSource implements FlightSource {
         'User-Agent': USER_AGENT,
       },
       body: body.toString(),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
 
     if (!res.ok) {
@@ -77,58 +82,105 @@ export class TtangFlightSource implements FlightSource {
     const text = await res.text();
     const envelope = parseEnvelope(text);
 
-    const listings = envelope.response.map((raw) => toListing(raw, criteria));
+    const listings: Listing[] = [];
+    for (const raw of envelope.response) {
+      const listing = toListing(raw, criteria);
+      if (listing !== null) {
+        listings.push(listing);
+      }
+    }
     return dedupeCheapest(listings);
   }
 }
 
-function dedupeCheapest(listings: readonly Listing[]): Listing[] {
+export function dedupeCheapest(listings: readonly Listing[]): Listing[] {
   const byKey = new Map<string, Listing>();
   for (const listing of listings) {
     const existing = byKey.get(listing.fareKey);
-    if (!existing || listing.price < existing.price) {
+    if (
+      !existing ||
+      listing.price < existing.price ||
+      (listing.price === existing.price && listing.minimumCnt < existing.minimumCnt)
+    ) {
       byKey.set(listing.fareKey, listing);
     }
   }
   return [...byKey.values()];
 }
 
-function parseEnvelope(xml: string): RawEnvelope {
+export function parseEnvelope(xml: string): RawEnvelope {
   const match = /<!\[CDATA\[([\s\S]*?)\]\]>/.exec(xml);
   if (!match || match[1] === undefined) {
     throw new Error('땡처리 API 응답에서 데이터(CDATA)를 찾지 못했습니다.');
   }
-  const parsed = JSON.parse(match[1]) as RawEnvelope;
-  if (parsed.code !== 'OK' || !Array.isArray(parsed.response)) {
-    throw new Error(`땡처리 API 비정상 응답: code=${parsed.code}`);
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(match[1]);
+  } catch {
+    throw new Error('땡처리 API 응답 JSON 파싱에 실패했습니다.');
   }
-  return parsed;
+
+  if (parsed === null || typeof parsed !== 'object') {
+    throw new Error('땡처리 API 응답 형식이 올바르지 않습니다.');
+  }
+
+  const envelope = parsed as Partial<RawEnvelope>;
+  if (envelope.code !== 'OK' || !Array.isArray(envelope.response)) {
+    throw new Error(`땡처리 API 비정상 응답: code=${String(envelope.code)}`);
+  }
+
+  return envelope as RawEnvelope;
 }
 
-function toListing(raw: RawFare, criteria: SearchCriteria): Listing {
+export function toListing(raw: unknown, criteria: SearchCriteria): Listing | null {
+  if (raw === null || typeof raw !== 'object') return null;
+  const item = raw as RawFare;
+
+  const airlineCode = readString(item.tktCar);
+  const depCode = readString(item.depCityCode);
+  const arrCode = readString(item.arrCityCode);
+  const depDate = readString(item.departureDate);
+  const price = Number(item.totalPrice);
+
+  if (!airlineCode || !depCode || !arrCode || !depDate || !Number.isFinite(price) || price <= 0) {
+    return null;
+  }
+
+  const arrDate = readString(item.arrivalDate);
+  const tripDay = readString(item.tripDay);
+  const rawMin = Number(item.minimumCnt);
+  const minimumCnt = Number.isFinite(rawMin) && rawMin >= 1 ? Math.trunc(rawMin) : 1;
+
   return {
     fareKey: buildFareKey({
       trip: criteria.trip,
       gubun: criteria.gubun,
-      airlineCode: raw.tktCar,
-      depCode: raw.depCityCode,
-      arrCode: raw.arrCityCode,
-      depDate: raw.departureDate,
-      arrDate: raw.arrivalDate,
+      airlineCode,
+      depCode,
+      arrCode,
+      depDate,
+      arrDate,
     }),
     trip: criteria.trip,
     gubun: criteria.gubun,
-    airline: raw.tktCarDesc,
-    airlineCode: raw.tktCar,
-    depCode: raw.depCityCode,
-    depName: raw.depCityDesc,
-    arrCode: raw.arrCityCode,
-    arrName: raw.arrCityDesc,
-    depDate: raw.departureDate,
-    arrDate: raw.arrivalDate,
-    tripDay: raw.tripDay,
-    minimumCnt: raw.minimumCnt,
-    price: raw.totalPrice,
+    airline: readString(item.tktCarDesc) || airlineCode,
+    airlineCode,
+    depCode,
+    depName: readString(item.depCityDesc) || depCode,
+    arrCode,
+    arrName: readString(item.arrCityDesc) || arrCode,
+    depDate,
+    arrDate,
+    tripDay,
+    minimumCnt,
+    price: Math.round(price),
     payload: JSON.stringify(raw),
   };
+}
+
+function readString(value: unknown): string {
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return '';
 }

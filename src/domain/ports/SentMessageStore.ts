@@ -3,6 +3,7 @@ export interface SentMessage {
   readonly chatId: string;
   readonly messageId: number;
   readonly deleteAttempts: number;
+  readonly lastDeleteError: string | null;
 }
 
 export interface SentMessageStore {

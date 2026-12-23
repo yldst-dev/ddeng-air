@@ -6,7 +6,6 @@ import type { SyncPlan } from '../domain/ports/ListingRepository.js';
 export interface DepartureWindow {
   readonly from: string;
   readonly to: string;
-  readonly today: string;
 }
 
 export interface DiffResult {
@@ -62,7 +61,5 @@ export function diffListings(
 }
 
 function isCloseCandidate(stored: StoredListing, window: DepartureWindow): boolean {
-  const depDate = compactYmd(stored.depDate);
-  if (depDate < window.today) return true;
-  return depDate >= window.from && depDate <= window.to;
+  return compactYmd(stored.depDate) <= window.to;
 }

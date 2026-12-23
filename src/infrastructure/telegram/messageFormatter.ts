@@ -11,8 +11,15 @@ const WON = new Intl.NumberFormat('ko-KR');
 export function formatChange(change: ListingChange): FormattedMessage {
   const l = change.listing;
   const route = `${esc(l.depName)}(${esc(l.depCode)}) → ${esc(l.arrName)}(${esc(l.arrCode)})`;
-  const meta = `${esc(l.airline)} · ${tripLabel(l.trip)} · ${esc(l.tripDay)}`;
-  const schedule = `출발 ${ymd(l.depDate)} · 귀국 ${ymd(l.arrDate)}`;
+  const metaParts = [esc(l.airline), tripLabel(l.trip)];
+  if (l.tripDay) {
+    metaParts.push(esc(l.tripDay));
+  }
+  const meta = metaParts.join(' · ');
+  const schedule =
+    l.trip === 'OW' || !l.arrDate
+      ? `출발 ${ymd(l.depDate)}`
+      : `출발 ${ymd(l.depDate)} · 귀국 ${ymd(l.arrDate)}`;
   const seat = l.minimumCnt > 1 ? `\n${l.minimumCnt}명 이상 예약 가능` : '';
 
   let text: string;
@@ -53,20 +60,22 @@ function won(value: number): string {
 }
 
 function ymd(value: string): string {
-  if (value.length !== 8) return esc(value);
+  if (!/^\d{8}$/.test(value)) return esc(value);
   return `${value.slice(0, 4)}.${value.slice(4, 6)}.${value.slice(6, 8)}`;
 }
 
 function bookingUrl(l: Listing): string {
+  const returnDate = l.arrDate || l.depDate;
   return (
     `https://mm.ttang.com/ttangair/search/discount/limit.do` +
     `?trip=${encodeURIComponent(l.trip)}&gubun=${encodeURIComponent(l.gubun)}` +
-    `&depdate0=${ymdDash(l.depDate)}&depdate1=${ymdDash(l.arrDate)}`
+    `&depdate0=${encodeURIComponent(ymdDash(l.depDate))}` +
+    `&depdate1=${encodeURIComponent(ymdDash(returnDate))}`
   );
 }
 
 function ymdDash(value: string): string {
-  if (value.length !== 8) return value;
+  if (!/^\d{8}$/.test(value)) return value;
   return `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`;
 }
 

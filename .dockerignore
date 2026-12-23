@@ -9,4 +9,5 @@ data
 .gitignore
 .DS_Store
 README.md
+tests
 .playwright-mcp

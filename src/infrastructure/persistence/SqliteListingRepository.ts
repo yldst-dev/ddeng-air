@@ -33,15 +33,19 @@ interface SentRow {
   chat_id: string;
   message_id: number;
   delete_attempts: number;
+  last_delete_error: string | null;
 }
 
 export class SqliteListingRepository implements ListingRepository, SentMessageStore {
   private readonly db: Database.Database;
 
   constructor(databasePath: string) {
-    mkdirSync(dirname(databasePath), { recursive: true });
+    if (databasePath !== ':memory:') {
+      mkdirSync(dirname(databasePath), { recursive: true });
+    }
     this.db = new Database(databasePath);
     this.db.pragma('journal_mode = WAL');
+    this.db.pragma('busy_timeout = 5000');
     this.migrate();
   }
 
@@ -130,7 +134,7 @@ export class SqliteListingRepository implements ListingRepository, SentMessageSt
   findByFareKey(fareKey: string): SentMessage[] {
     const rows = this.db
       .prepare(
-        `SELECT fare_key, chat_id, message_id, delete_attempts
+        `SELECT fare_key, chat_id, message_id, delete_attempts, last_delete_error
          FROM sent_messages WHERE fare_key = ?`,
       )
       .all(fareKey) as SentRow[];
@@ -139,7 +143,10 @@ export class SqliteListingRepository implements ListingRepository, SentMessageSt
 
   findAll(): SentMessage[] {
     const rows = this.db
-      .prepare(`SELECT fare_key, chat_id, message_id, delete_attempts FROM sent_messages`)
+      .prepare(
+        `SELECT fare_key, chat_id, message_id, delete_attempts, last_delete_error
+         FROM sent_messages`,
+      )
       .all() as SentRow[];
     return rows.map(toSentMessage);
   }
@@ -167,6 +174,13 @@ export class SqliteListingRepository implements ListingRepository, SentMessageSt
     return rows.map(toEntity);
   }
 
+  findListing(fareKey: string): StoredListing | null {
+    const row = this.db
+      .prepare(`SELECT * FROM listings WHERE fare_key = ?`)
+      .get(fareKey) as Row | undefined;
+    return row ? toEntity(row) : null;
+  }
+
   applySync(plan: SyncPlan, nowIso: string): void {
     const upsertActive = this.db.prepare(`
       INSERT INTO listings (
@@ -181,6 +195,11 @@ export class SqliteListingRepository implements ListingRepository, SentMessageSt
         @price, @last_sent_price, 'active', @now, @now, @payload
       )
       ON CONFLICT(fare_key) DO UPDATE SET
+        airline = excluded.airline,
+        dep_name = excluded.dep_name,
+        arr_name = excluded.arr_name,
+        trip_day = excluded.trip_day,
+        minimum_cnt = excluded.minimum_cnt,
         price = excluded.price,
         last_sent_price = CASE WHEN @bump_sent = 1 THEN excluded.price ELSE listings.last_sent_price END,
         status = 'active',
@@ -241,7 +260,6 @@ function toParams(listing: Listing, now: string, bumpSent: boolean) {
     minimum_cnt: listing.minimumCnt,
     price: listing.price,
     last_sent_price: listing.price,
-    last_seen: now,
     payload: listing.payload,
     now,
     bump_sent: bumpSent ? 1 : 0,
@@ -254,6 +272,7 @@ function toSentMessage(row: SentRow): SentMessage {
     chatId: row.chat_id,
     messageId: row.message_id,
     deleteAttempts: row.delete_attempts,
+    lastDeleteError: row.last_delete_error,
   };
 }
 

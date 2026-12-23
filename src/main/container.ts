@@ -18,12 +18,13 @@ export interface Container {
 export function createContainer(): Container {
   const config = loadConfig();
   const logger = new ConsoleLogger();
-  const clock = new SystemClock();
+  const clock = new SystemClock(config.timezone);
 
   const source = new TtangFlightSource();
   const repository = new SqliteListingRepository(config.databasePath);
   const notifier = new TelegramNotifier(config.telegram, repository, logger);
   const janitor = new MessageJanitor(
+    repository,
     repository,
     notifier,
     logger,
